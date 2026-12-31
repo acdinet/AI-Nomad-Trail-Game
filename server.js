@@ -12,6 +12,7 @@ http.createServer(async (req, res) => {
     res.json = data => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); };
     return handler(req, res);
   }
+  if (req.url === '/route.js' && req.method === 'GET') { res.setHeader('Content-Type', 'application/javascript; charset=utf-8'); return fs.createReadStream(path.join(__dirname, 'route.js')).pipe(res); }
   if (req.url === '/' && req.method === 'GET') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res); }
   res.writeHead(404); res.end('Not found');
 }).listen(port, '127.0.0.1', () => console.log(`Play at http://127.0.0.1:${port}`));
