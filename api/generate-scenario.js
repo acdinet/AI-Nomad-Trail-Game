@@ -1,41 +1,36 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const professions = ['AI Prompt Engineer', 'Content Creator', 'DevOps Consultant'];
 
-module.exports = async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+function validateScenario(data) {
+  if (!data || typeof data.scenario_text !== 'string' || !data.scenario_text.trim() || data.scenario_text.length > 500 || !Array.isArray(data.options) || data.options.length !== 3) throw new Error('Invalid scenario');
+  const options = data.options.map(option => {
+    if (!option || typeof option.text !== 'string' || !option.text.trim() || option.text.length > 160 || typeof option.outcome !== 'string' || !option.outcome.trim() || option.outcome.length > 300) throw new Error('Invalid option');
+    for (const key of ['cash', 'laptop', 'mental']) if (!Number.isInteger(option[key]) || Math.abs(option[key]) > (key === 'cash' ? 300 : 25)) throw new Error('Invalid effect');
+    return { text: option.text, outcome: option.outcome, cash: option.cash, laptop: option.laptop, mental: option.mental };
+  });
+  return { scenario_text: data.scenario_text, options };
+}
 
-    if (req.method === 'OPTIONS') return res.status(200).end();
-
-    try {
-        const model = genAI.getGenerativeModel({ 
-            model: "gemini-1.5-flash-latest",
-            generationConfig: { responseMimeType: "application/json" }
-        });
-
-        const prompt = `Generate a travel dilemma for an AI Engineer. 
-        Return JSON with these fields: 
-        "scenario_text": "description of event", 
-        "options": ["choice 1", "choice 2", "choice 3"]`;
-
-        const result = await model.generateContent(prompt);
-        const text = result.response.text();
-        
-        const cleanJson = text.replace(/```json|```/g, "").trim();
-        const data = JSON.parse(cleanJson);
-
-        // This mapping ensures the frontend works even if it expects different names
-        const finalOutput = {
-            scenario_text: data.scenario_text || data.description,
-            description: data.scenario_text || data.description,
-            options: data.options || data.choices,
-            choices: data.options || data.choices
-        };
-
-        return res.status(200).json(finalOutput);
-
-    } catch (error) {
-        return res.status(500).json({ error: error.message });
-    }
+module.exports = async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return res.status(405).json({ error: 'Method not allowed' }); }
+  if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'Scenario service is not configured.' });
+  const profession = professions.includes(req.body?.player_profession) ? req.body.player_profession : professions[0];
+  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+  if (!/^[a-zA-Z0-9._-]+$/.test(model)) return res.status(503).json({ error: 'Scenario service is not configured.' });
+  const prompt = `Create a short, family-friendly Oregon Trail-style road trip dilemma for a ${profession} travelling across the US while working remotely. Return a JSON object with scenario_text and exactly three options. Each option has text, outcome, cash, laptop, mental. cash is an integer from -300 to 300; laptop and mental are integers from -25 to 25. Give each option different meaningful tradeoffs. Keep text concise. Never use HTML.`;
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error(`Provider status ${response.status}`);
+    const payload = await response.json();
+    const raw = payload.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
+    return res.status(200).json(validateScenario(JSON.parse(raw)));
+  } catch (error) {
+    console.error('Scenario generation failed:', error.message);
+    return res.status(502).json({ error: 'Scenario generation is temporarily unavailable.' });
+  }
 };
+module.exports.validateScenario = validateScenario;
