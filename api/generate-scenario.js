@@ -32,11 +32,16 @@ module.exports = async function handler(req, res) {
   if (!/^[a-zA-Z0-9._-]+$/.test(model)) return res.status(503).json({ error: 'Scenario service is not configured.' });
   const prompt = `Create a short, family-friendly Oregon Trail-style road trip dilemma for a ${profession} travelling from New York to San Francisco while working remotely. The player has traveled ${distance} miles and is currently in ${region}; the scene must fit that stage of the journey. Do not name any city, state, landmark or region in the scenario, choices or outcomes; use generic surroundings such as a roadside cafe or rest stop. Return a JSON object with scenario_text and exactly three options. Each option has text, outcome, cash, laptop, mental. cash is an integer from -300 to 300; laptop and mental are integers from -25 to 25. Give each option different meaningful tradeoffs. Keep text concise. Never use HTML.`;
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    const signal = AbortSignal.timeout(35000);
+    const request = () => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
-      signal: AbortSignal.timeout(35000)
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }), signal
     });
+    let response = await request();
+    if (response.status === 503) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      response = await request();
+    }
     if (!response.ok) throw new Error(`Provider status ${response.status}`);
     const payload = await response.json();
     const raw = payload.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
