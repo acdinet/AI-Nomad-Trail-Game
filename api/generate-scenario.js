@@ -1,13 +1,16 @@
 const professions = ['AI Prompt Engineer', 'Content Creator', 'DevOps Consultant'];
-const regions = ['the Northeast', 'the Appalachian region', 'the Midwest', 'the Great Plains', 'the Rocky Mountain region', 'the Mountain West', 'Northern California'];
-function regionForDistance(distance) {
-  if (distance < 350) return regions[0];
-  if (distance < 700) return regions[1];
-  if (distance < 1200) return regions[2];
-  if (distance < 1800) return regions[3];
-  if (distance < 2300) return regions[4];
-  if (distance < 2700) return regions[5];
-  return regions[6];
+const stops = require('../route');
+// Fraction of stops featuring a classic trail-game nod; adjust as desired.
+const OREGON_REFERENCE_CHANCE = 0.01;
+function classicTrailEvent(location) {
+  return {
+    scenario_text: `At ${location}, a questionable lunch has you checking symptoms online. The first result says dysentery. Your ancestors would be impressed by the Wi-Fi.`,
+    options: [
+      { text: 'Visit a local clinic', outcome: 'A professional recommends rest and reminds you not to diagnose yourself from a search result.', cash: -120, laptop: 0, mental: 5 },
+      { text: 'Rest and drink water', outcome: 'You take a sensible break, though your inbox continues its historic westward expansion.', cash: -30, laptop: 0, mental: 8 },
+      { text: 'Work through the afternoon', outcome: 'You meet your deadline, but your stomach files a strongly worded complaint.', cash: 100, laptop: -2, mental: -12 }
+    ]
+  };
 }
 
 function validateScenario(data) {
@@ -25,12 +28,13 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return res.status(405).json({ error: 'Method not allowed' }); }
   if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'Scenario service is not configured.' });
   const profession = professions.includes(req.body?.player_profession) ? req.body.player_profession : professions[0];
-  const distance = req.body?.distance;
-  if (!Number.isInteger(distance) || distance < 0 || distance > 3000) return res.status(400).json({ error: 'Invalid travel distance.' });
-  const region = regionForDistance(distance);
+  const stopIndex = req.body?.stop_index;
+  if (!Number.isInteger(stopIndex) || stopIndex < 0 || stopIndex >= stops.length) return res.status(400).json({ error: 'Invalid stop.' });
+  const stop = stops[stopIndex];
+  if (Math.random() < OREGON_REFERENCE_CHANCE) return res.status(200).json({ ...classicTrailEvent(stop.name), location: stop.name });
   const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   if (!/^[a-zA-Z0-9._-]+$/.test(model)) return res.status(503).json({ error: 'Scenario service is not configured.' });
-  const prompt = `Create a short, family-friendly Oregon Trail-style road trip dilemma for a ${profession} travelling from New York to San Francisco while working remotely. The player has traveled ${distance} miles and is currently in ${region}; the scene must fit that stage of the journey. Do not name any city, state, landmark or region in the scenario, choices or outcomes; use generic surroundings such as a roadside cafe or rest stop. Return a JSON object with scenario_text and exactly three options. Each option has text, outcome, cash, laptop, mental. cash is an integer from -300 to 300; laptop and mental are integers from -25 to 25. Give each option different meaningful tradeoffs. Keep text concise. Never use HTML.`;
+  const prompt = `Create a short, family-friendly road trip dilemma for a ${profession} working remotely. The player has stopped in ${stop.name}, about ${stop.miles} miles into a New York to San Francisco trip. Set the entire situation at this current stop and make it meaningfully connected to its real local setting, without inventing specific business names or claiming uncertain facts. Do not relocate the player to another city or state. Write with clever, observational humor and believable human stakes: wry and surprising, not random, childish, mean-spirited, or full of puns. Avoid stereotypes. Do not reference The Oregon Trail, dysentery, or other classic game catchphrases. Return a JSON object with scenario_text and exactly three options. Each option has text, outcome, cash, laptop, mental. cash is an integer from -300 to 300; laptop and mental are integers from -25 to 25. Give each option different meaningful tradeoffs. Keep text concise. Never use HTML.`;
   try {
     const signal = AbortSignal.timeout(35000);
     const request = () => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -45,7 +49,7 @@ module.exports = async function handler(req, res) {
     if (!response.ok) throw new Error(`Provider status ${response.status}`);
     const payload = await response.json();
     const raw = payload.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
-    return res.status(200).json({ ...validateScenario(JSON.parse(raw)), region });
+    return res.status(200).json({ ...validateScenario(JSON.parse(raw)), location: stop.name });
   } catch (error) {
     console.error('Scenario generation failed:', error.message);
     return res.status(502).json({ error: 'Scenario generation is temporarily unavailable.' });
